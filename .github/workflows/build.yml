@@ -145,6 +145,7 @@ jobs:
             libavcodec-free-devel libavformat-free-devel libavutil-free-devel \
             libswscale-free-devel libva-devel \
             libxcb-devel \
+            lzfse-devel bzip2-devel xz-devel \
             libarchive-devel fuse3-devel libmtp-devel libsmbclient-devel libssh-devel \
             libzip-devel libxcrypt-devel libXcursor-devel pcre2-devel gtk-update-icon-cache \
             qt6-qtbase-devel qt6-qtbase-private-devel qt6-qtdeclarative-devel \
