@@ -164,6 +164,18 @@ jobs:
             git clone --depth 1 --recurse-submodules "https://github.com/cutefishos/${repo}.git"
           done
 
+          # Qt 6.11 removed QWindowSystemInterface::handleThemeChange(QWindow*); the
+          # no-argument form (already used elsewhere in qt-plugins) notifies all windows.
+          # Remove this once upstream qt-plugins is fixed.
+          # Only applied if the old call is still there, so it is skipped once upstream fixes it.
+          if grep -rqF 'handleThemeChange(window)' qt-plugins --include='*.cpp'; then
+            grep -rlF 'handleThemeChange(window)' qt-plugins --include='*.cpp' \
+              | xargs sed -i 's/handleThemeChange(window)/handleThemeChange()/'
+            echo "Applied qt-plugins Qt 6.11 patch"
+          else
+            echo "qt-plugins Qt 6.11 patch not needed"
+          fi
+
       - name: Fetch Skia and PDFium
         run: |
           cd ~/cutefish
