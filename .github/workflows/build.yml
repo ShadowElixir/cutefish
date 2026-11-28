@@ -6,7 +6,6 @@ on:
       timezone: "Asia/Beirut"
 
 env:
-  # Order matters: later projects find earlier ones via installed CMake packages
   BUILD_ORDER: >-
     cutefish-toolkit cutefish-framework qt-plugins icons cutefish-core
     cutefish-dm filemanager terminal xdg-desktop-portal-cutefish settings
@@ -123,7 +122,6 @@ jobs:
     if: needs.check-commit.outputs.should_run == 'true'
     runs-on: ${{ matrix.runner }}
     container: fedora:latest
-    timeout-minutes: 360
     strategy:
       fail-fast: false
       matrix:
@@ -188,7 +186,6 @@ jobs:
         uses: mlugg/setup-zig@main
         with:
           version: ${{ needs.check-commit.outputs.zig }}
-          use-cache: false
 
       - name: Build libghostty-vt (static, for terminal)
         env:
