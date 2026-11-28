@@ -1,0 +1,307 @@
+name: Build Cutefish
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "00 22 * * *"
+      timezone: "Asia/Beirut"
+
+env:
+  # Order matters: later projects find earlier ones via installed CMake packages
+  BUILD_ORDER: >-
+    cutefish-toolkit cutefish-framework qt-plugins icons cutefish-core
+    cutefish-dm filemanager terminal xdg-desktop-portal-cutefish settings
+    system-monitor text-editor video-player calendar calculator clock disk-utility
+    preview cutefish-compositor wallpapers
+
+jobs:
+  generate-matrix:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.set-matrix.outputs.matrix }}
+    steps:
+      - name: Detect ARM runner label
+        id: arm
+        run: |
+          . /etc/os-release
+          echo "label=ubuntu-${VERSION_ID}-arm" >> "$GITHUB_OUTPUT"
+
+      - name: Build matrix
+        id: set-matrix
+        env:
+          ARM_RUNNER: ${{ vars.ARM_RUNNER_LABEL || steps.arm.outputs.label }}
+        run: |
+          MATRIX=$(jq -nc --arg arm "$ARM_RUNNER" \
+            '[{runner: "ubuntu-latest", arch: "x86_64"}, {runner: $arm, arch: "aarch64"}]')
+          echo "matrix=$MATRIX" >> "$GITHUB_OUTPUT"
+
+  check-commit:
+    runs-on: ubuntu-latest
+    container: fedora:latest
+    outputs:
+      sha: ${{ steps.get.outputs.sha }}
+      qt: ${{ steps.get.outputs.qt }}
+      tag: ${{ steps.get.outputs.tag }}
+      should_run: ${{ steps.get.outputs.should_run }}
+      zig: ${{ steps.get.outputs.zig }}
+      ghostty: ${{ steps.get.outputs.ghostty }}
+      components: ${{ steps.get.outputs.components }}
+    steps:
+      - name: Fetch latest commits and Fedora Qt version
+        id: get
+        run: |
+          set -uo pipefail
+          dnf install -y git
+
+          REPOS="cutefish-toolkit cutefish-framework cutefish-core cutefish-compositor filemanager icons wallpapers settings terminal xdg-desktop-portal-cutefish cutefish-dm qt-plugins text-editor video-player calendar calculator clock disk-utility preview system-monitor cutefish-computer-use"
+
+          # Combined hash of the HEAD commit of every component
+          ALL=""
+          LIST=""
+          for repo in $REPOS; do
+            SHA=""
+            for i in $(seq 1 10); do
+              SHA=$(git ls-remote "https://github.com/cutefishos/${repo}.git" HEAD 2>/dev/null | cut -f1)
+              if [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]; then break; fi
+              SHA=""
+              sleep $((i*5))
+            done
+            if [ -z "$SHA" ]; then
+              echo "::error::Could not determine upstream commit for $repo"
+              exit 1
+            fi
+            ALL="${ALL}${repo}:${SHA}\n"
+            LIST="${LIST}- [${repo}](https://github.com/cutefishos/${repo}/commit/${SHA}) \`${SHA:0:7}\`"$'\n'
+          done
+          SHA=$(printf "$ALL" | sha256sum | cut -c1-7)
+
+          # Zig and libghostty-vt versions, read from the official build docs
+          DOCS=$(curl -fsSL --retry 5 https://raw.githubusercontent.com/cutefishos/cutefishos.github.io/refs/heads/main/docs/building/index.html || true)
+          ZIG=$(echo "$DOCS" | grep -oP 'ziglang\.org/download/\K[0-9]+\.[0-9]+\.[0-9]+' | head -n1)
+          GHOSTTY=$(echo "$DOCS" | grep -oP 'release\.files\.ghostty\.org/libghostty-vt/\K[0-9]+\.[0-9]+\.[0-9]+' | head -n1)
+          if [ -z "$ZIG" ] || [ -z "$GHOSTTY" ]; then
+            echo "::error::Could not read Zig/libghostty-vt versions from the Cutefish build docs"
+            exit 1
+          fi
+          echo "Zig $ZIG, libghostty-vt $GHOSTTY"
+
+          # qt-plugins uses private Qt APIs: rebuild on every Qt update
+          QT=$(dnf repoquery --latest-limit=1 --qf '%{version}' qt6-qtbase-devel 2>/dev/null | tail -n1)
+          if [ -z "$QT" ]; then
+            echo "::error::Could not determine Fedora Qt version"
+            exit 1
+          fi
+          TAG="${SHA}-qt${QT}"
+
+          TAGS=""
+          for i in $(seq 1 5); do
+            if TAGS=$(git ls-remote --tags "https://github.com/${{ github.repository }}.git" 2>/dev/null); then break; fi
+            sleep $((i*3))
+          done
+
+          {
+            echo "sha=$SHA"
+            echo "qt=$QT"
+            echo "tag=$TAG"
+            echo "zig=$ZIG"
+            echo "ghostty=$GHOSTTY"
+            echo "components<<EOF_COMPONENTS"
+            printf '%s' "$LIST"
+            echo "EOF_COMPONENTS"
+          } >> "$GITHUB_OUTPUT"
+
+          if echo "$TAGS" | grep -q "refs/tags/${TAG}$"; then
+            echo "Release $TAG already exists."
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "New upstream commits or new Qt version: $TAG"
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    name: Build RPM (${{ matrix.arch }})
+    needs: [check-commit, generate-matrix]
+    if: needs.check-commit.outputs.should_run == 'true'
+    runs-on: ${{ matrix.runner }}
+    container: fedora:latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.generate-matrix.outputs.matrix) }}
+    steps:
+      - name: Install build dependencies
+        run: |
+          dnf install -y --setopt=install_weak_deps=False \
+            git gcc gcc-c++ make cmake ninja-build pkgconf-pkg-config clang python3 \
+            gettext curl tar xz which findutils file \
+            wayland-devel wayland-protocols-devel \
+            mesa-libEGL-devel mesa-libGLES-devel mesa-libgbm-devel libdrm-devel \
+            libxkbcommon-devel libinput-devel libseat-devel systemd-devel pam-devel \
+            fontconfig-devel freetype-devel harfbuzz-devel libicu-devel expat-devel \
+            libpng-devel libjpeg-turbo-devel 'pkgconfig(zlib)' libwebp-devel \
+            libtiff-devel libheif-devel libjxl-devel \
+            lcms2-devel openjpeg-devel highway-devel abseil-cpp-devel \
+            pipewire-devel \
+            libavcodec-free-devel libavformat-free-devel libavutil-free-devel \
+            libswscale-free-devel libva-devel \
+            libxcb-devel \
+            libarchive-devel fuse3-devel libmtp-devel libsmbclient-devel libssh-devel \
+            libzip-devel libxcrypt-devel libXcursor-devel pcre2-devel gtk-update-icon-cache \
+            qt6-qtbase-devel qt6-qtbase-private-devel qt6-qtdeclarative-devel \
+            qt6-qtdeclarative-private-devel librsvg2-devel \
+            mpv-devel libcurl-devel libical-devel \
+            rust cargo \
+            ruby rubygems ruby-devel rpm-build redhat-rpm-config
+          gem install fpm
+
+      - name: Clone sources
+        run: |
+          mkdir -p ~/cutefish && cd ~/cutefish
+          for repo in cutefish-toolkit cutefish-framework cutefish-core cutefish-compositor \
+              filemanager icons wallpapers settings terminal xdg-desktop-portal-cutefish \
+              cutefish-dm qt-plugins text-editor video-player calendar calculator clock \
+              disk-utility preview system-monitor cutefish-computer-use; do
+            git clone --depth 1 --recurse-submodules "https://github.com/cutefishos/${repo}.git"
+          done
+
+      - name: Fetch Skia and PDFium
+        run: |
+          cd ~/cutefish
+          cutefish-toolkit/scripts/fetch-skia.sh
+          cutefish-framework/scripts/fetch-pdfium.sh
+
+      - name: Set up Zig
+        uses: mlugg/setup-zig@main
+        with:
+          version: ${{ needs.check-commit.outputs.zig }}
+
+      - name: Build libghostty-vt (static, for terminal)
+        env:
+          GHOSTTY_VER: ${{ needs.check-commit.outputs.ghostty }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/cutefish/ghostty-vt && cd ~/cutefish/ghostty-vt
+          curl -fsSL "https://release.files.ghostty.org/libghostty-vt/${GHOSTTY_VER}/libghostty-vt-${GHOSTTY_VER}.tar.gz" | tar -xz
+          cd "libghostty-vt-${GHOSTTY_VER}"
+          # Zig fetches and hash-verifies the dependencies itself
+          DESTDIR=~/cutefish/ghostty-vt/stage zig build --prefix /usr \
+            --prefix-lib-dir lib/cutefish-ghostty-vt --prefix-include-dir include/cutefish-ghostty-vt \
+            -Doptimize=ReleaseFast
+
+          # Build-time only (static): install to the system, not into the RPM
+          cd ~/cutefish/ghostty-vt/stage/usr
+          install -Dm644 -t /usr/lib/cutefish-ghostty-vt lib/cutefish-ghostty-vt/libghostty-vt.a
+          cp -r include/cutefish-ghostty-vt /usr/include/
+          install -d /usr/share/pkgconfig
+          cat > /usr/share/pkgconfig/cutefish-ghostty-vt.pc <<'EOF'
+          libdir=/usr/lib/cutefish-ghostty-vt
+          includedir=/usr/include/cutefish-ghostty-vt
+
+          Name: cutefish-ghostty-vt
+          Description: libghostty-vt, static, for building Cutefish
+          Version: 1.0.1
+          Cflags: -I${includedir} -DGHOSTTY_STATIC
+          Libs: -L${libdir} -lghostty-vt -lm
+          EOF
+          sed -i "s/^Version:.*/Version: ${GHOSTTY_VER}/" /usr/share/pkgconfig/cutefish-ghostty-vt.pc
+          pkg-config --modversion cutefish-ghostty-vt
+
+      - name: Build and install components
+        run: |
+          set -euo pipefail
+          cd ~/cutefish
+          mkdir -p "$HOME/stage"
+          for repo in $BUILD_ORDER; do
+            [ -d "$repo" ] || continue
+            echo "::group::$repo"
+            cmake -S "$repo" -B "build/$repo" -G Ninja \
+              -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+            cmake --build "build/$repo" --parallel "$(nproc)"
+            # Install to the system (later projects need it) and into the RPM stage
+            cmake --install "build/$repo"
+            DESTDIR="$HOME/stage" cmake --install "build/$repo"
+            echo "::endgroup::"
+          done
+
+          echo "::group::cutefish-computer-use"
+          cd cutefish-computer-use
+          rm -f .cargo/config.toml   # Debian-only offline crate registry
+          cargo build --release
+          install -Dm755 target/release/cutefish-computer-use "$HOME/stage/usr/bin/cutefish-computer-use"
+          echo "::endgroup::"
+
+      - name: Package RPM
+        run: |
+          set -euo pipefail
+          cd ~
+
+          # Derive runtime library dependencies from the staged binaries
+          PKGS=$(find stage -type f \( -perm -u+x -o -name '*.so*' \) -print0 \
+            | xargs -0 -r file | grep ELF | cut -d: -f1 \
+            | xargs -r ldd 2>/dev/null | awk '/=> \//{print $3}' | sort -u \
+            | xargs -r rpm -qf --qf '%{NAME}\n' 2>/dev/null | grep -v 'not owned' | sort -u || true)
+
+          EXTRA="accountsservice polkit gsettings-desktop-schemas xdg-user-dirs glibc-all-langpacks \
+            NetworkManager bluez upower power-profiles-daemon udisks2 fuse3 \
+            pipewire pipewire-pulseaudio wireplumber gnome-keyring gnome-keyring-pam \
+            xdg-desktop-portal xorg-x11-server-Xwayland adwaita-icon-theme \
+            qt6-qtbase qt6-qtdeclarative e2fsprogs exfatprogs dosfstools ntfs-3g btrfs-progs xfsprogs"
+
+          DEPS=()
+          for p in $PKGS $EXTRA; do DEPS+=(--depends "$p"); done
+
+          fpm -s dir -t rpm \
+            -a "$(uname -m)" \
+            -n cutefish \
+            -v "0~git${{ needs.check-commit.outputs.sha }}" \
+            --iteration "qt${{ needs.check-commit.outputs.qt }}" \
+            --description "Cutefish desktop (all components, built against Qt ${{ needs.check-commit.outputs.qt }})" \
+            --url "https://cutefish.org" \
+            --license "BSD-3-Clause AND MIT AND GPL-3.0" \
+            "${DEPS[@]}" \
+            --conflicts cutefish \
+            --replaces cutefish \
+            -C stage usr
+          mv cutefish-*.rpm cutefish.${{ matrix.arch }}.rpm
+          ls -l *.rpm
+
+      - name: Upload RPM to Workflow Storage
+        uses: actions/upload-artifact@main
+        with:
+          name: cutefish-rpm-${{ matrix.arch }}
+          if-no-files-found: error
+          path: /root/cutefish.*.rpm
+          retention-days: 1
+
+  publish-release:
+    name: Publish Release
+    needs: [check-commit, build]
+    if: needs.check-commit.outputs.should_run == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download Artifacts
+        uses: actions/download-artifact@main
+        with:
+          path: all-artifacts
+
+      - name: Create Single GitHub Release
+        uses: softprops/action-gh-release@master
+        with:
+          tag_name: ${{ needs.check-commit.outputs.tag }}
+          name: Cutefish (${{ needs.check-commit.outputs.sha }}, Qt ${{ needs.check-commit.outputs.qt }})
+          body: |
+            Cutefish desktop (all components), built against Fedora Qt ${{ needs.check-commit.outputs.qt }}.
+            Architectures: x86_64, aarch64
+
+            ## Components (upstream commit)
+            ${{ needs.check-commit.outputs.components }}
+
+            ## Build tools
+            - Zig ${{ needs.check-commit.outputs.zig }}
+            - libghostty-vt ${{ needs.check-commit.outputs.ghostty }}
+          draft: false
+          prerelease: false
+          make_latest: true
+          files: all-artifacts/**/*.rpm
