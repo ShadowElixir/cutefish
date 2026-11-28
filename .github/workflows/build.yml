@@ -133,7 +133,7 @@ jobs:
         run: |
           dnf install -y --setopt=install_weak_deps=False \
             git gcc gcc-c++ make cmake ninja-build pkgconf-pkg-config clang python3 \
-            gettext curl tar xz which findutils file \
+            gettext curl tar xz zstd which findutils file \
             wayland-devel wayland-protocols-devel \
             mesa-libEGL-devel mesa-libGLES-devel mesa-libgbm-devel libdrm-devel \
             libxkbcommon-devel libinput-devel libseat-devel systemd-devel pam-devel \
