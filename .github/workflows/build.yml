@@ -153,7 +153,7 @@ jobs:
             mpv-devel libcurl-devel libical-devel \
             rust cargo \
             ruby rubygems ruby-devel rpm-build redhat-rpm-config
-          # json is no longer a default gem on newer Ruby, and fpm needs it
+          dnf upgrade -y zstd libzstd || true
           gem install fpm json
 
       - name: Clone sources
@@ -300,15 +300,15 @@ jobs:
             --conflicts cutefish \
             --replaces cutefish \
             -C stage usr
-          mv cutefish-*.rpm cutefish.${{ matrix.arch }}.rpm
-          ls -l *.rpm
+          mv cutefish-*.rpm "$GITHUB_WORKSPACE/cutefish.${{ matrix.arch }}.rpm"
+          ls -l "$GITHUB_WORKSPACE"/*.rpm
 
       - name: Upload RPM to Workflow Storage
         uses: actions/upload-artifact@main
         with:
           name: cutefish-rpm-${{ matrix.arch }}
           if-no-files-found: error
-          path: /root/cutefish.*.rpm
+          path: cutefish.*.rpm
           retention-days: 1
 
   publish-release:
