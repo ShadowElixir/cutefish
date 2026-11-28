@@ -230,6 +230,29 @@ jobs:
           install -Dm755 target/release/cutefish-computer-use "$HOME/stage/usr/bin/cutefish-computer-use"
           echo "::endgroup::"
 
+      - name: Collect licenses
+        env:
+          GHOSTTY_VER: ${{ needs.check-commit.outputs.ghostty }}
+        run: |
+          set -euo pipefail
+          cd ~/cutefish
+          # Only cutefish-compositor installs its own licenses; copy the rest
+          for repo in $BUILD_ORDER cutefish-computer-use; do
+            [ "$repo" = "cutefish-compositor" ] && continue
+            dest="$HOME/stage/usr/share/licenses/cutefish/$repo"
+            mkdir -p "$dest"
+            for f in "$repo"/LICENSE* "$repo"/COPYING*; do
+              [ -f "$f" ] && cp "$f" "$dest/"
+            done
+            rmdir --ignore-fail-on-non-empty "$dest"
+          done
+          # libghostty-vt is linked statically into terminal
+          dest="$HOME/stage/usr/share/licenses/cutefish/libghostty-vt"
+          mkdir -p "$dest"
+          cp ghostty-vt/libghostty-vt-${GHOSTTY_VER}/LICENSE* "$dest/" 2>/dev/null || true
+          rmdir --ignore-fail-on-non-empty "$dest"
+          find "$HOME/stage/usr/share/licenses" -type f | sort
+
       - name: Package RPM
         run: |
           set -euo pipefail
