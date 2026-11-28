@@ -74,7 +74,7 @@ jobs:
           SHA=$(printf "$ALL" | sha256sum | cut -c1-7)
 
           # Zig and libghostty-vt versions, read from the official build docs
-          DOCS=$(curl -fsSL --retry 5 https://raw.githubusercontent.com/cutefishos/cutefishos.github.io/refs/heads/main/docs/building/index.html || true)
+          DOCS=$(curl -fsSL --retry 5 https://raw.githubusercontent.com/cutefishos/cutefish/refs/heads/main/docs/building.md || true)
           ZIG=$(echo "$DOCS" | grep -oP 'ziglang\.org/download/\K[0-9]+\.[0-9]+\.[0-9]+' | head -n1)
           GHOSTTY=$(echo "$DOCS" | grep -oP 'release\.files\.ghostty\.org/libghostty-vt/\K[0-9]+\.[0-9]+\.[0-9]+' | head -n1)
           if [ -z "$ZIG" ] || [ -z "$GHOSTTY" ]; then
