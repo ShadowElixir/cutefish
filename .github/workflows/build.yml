@@ -153,7 +153,8 @@ jobs:
             mpv-devel libcurl-devel libical-devel \
             rust cargo \
             ruby rubygems ruby-devel rpm-build redhat-rpm-config
-          gem install fpm
+          # json is no longer a default gem on newer Ruby, and fpm needs it
+          gem install fpm json
 
       - name: Clone sources
         run: |
@@ -187,6 +188,7 @@ jobs:
         uses: mlugg/setup-zig@main
         with:
           version: ${{ needs.check-commit.outputs.zig }}
+          use-cache: false
 
       - name: Build libghostty-vt (static, for terminal)
         env:
