@@ -265,6 +265,44 @@ jobs:
           rmdir --ignore-fail-on-non-empty "$dest"
           find "$HOME/stage/usr/share/licenses" -type f | sort
 
+      - name: Fedora integration (greeter user, PAM)
+        run: |
+          set -euo pipefail
+          cd ~
+          # cutefish-dm's login screen runs as this system user
+          install -d stage/usr/lib/sysusers.d
+          cat >stage/usr/lib/sysusers.d/cutefish-greeter.conf <<'SYSUSERS'
+          u cutefish-greeter - "Cutefish login screen" /var/lib/cutefish-greeter
+          SYSUSERS
+          # cutefish-dm ships Debian PAM files (@include common-*); Fedora has no
+          # such files, so replace them with Fedora's system-auth stacks
+          install -d stage/etc/pam.d
+          cat >stage/etc/pam.d/cutefish-dm <<'PAM'
+          #%PAM-1.0
+          auth       requisite    pam_nologin.so
+          auth       substack     system-auth
+          -auth      optional     pam_gnome_keyring.so
+          account    include      system-auth
+          session    required     pam_selinux.so close
+          session    optional     pam_keyinit.so force revoke
+          session    required     pam_loginuid.so
+          session    include      system-auth
+          session    required     pam_selinux.so open
+          -session   optional     pam_gnome_keyring.so auto_start
+          password   include      system-auth
+          PAM
+          cat >stage/etc/pam.d/cutefish-dm-greeter <<'PAM'
+          #%PAM-1.0
+          auth       required     pam_permit.so
+          account    required     pam_permit.so
+          session    required     pam_selinux.so close
+          session    optional     pam_keyinit.so force revoke
+          session    required     pam_loginuid.so
+          session    include      system-auth
+          session    required     pam_selinux.so open
+          password   required     pam_deny.so
+          PAM
+
       - name: Package RPM
         run: |
           set -euo pipefail
@@ -294,9 +332,10 @@ jobs:
             --url "https://cutefish.org" \
             --license "BSD-3-Clause AND MIT AND GPL-3.0" \
             "${DEPS[@]}" \
+            --after-install 'systemd-sysusers /usr/lib/sysusers.d/cutefish-greeter.conf || true' \
             --conflicts cutefish \
             --replaces cutefish \
-            -C stage usr
+            -C stage usr etc
           mv cutefish-*.rpm "$GITHUB_WORKSPACE/cutefish.${{ matrix.arch }}.rpm"
           ls -l "$GITHUB_WORKSPACE"/*.rpm
 
