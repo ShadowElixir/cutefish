@@ -274,6 +274,10 @@ jobs:
           cat >stage/usr/lib/sysusers.d/cutefish-greeter.conf <<'SYSUSERS'
           u cutefish-greeter - "Cutefish login screen" /var/lib/cutefish-greeter
           SYSUSERS
+          cat >after-install.sh <<'SCRIPT'
+          #!/bin/sh
+          systemd-sysusers /usr/lib/sysusers.d/cutefish-greeter.conf || true
+          SCRIPT
           # cutefish-dm ships Debian PAM files (@include common-*); Fedora has no
           # such files, so replace them with Fedora's system-auth stacks
           install -d stage/etc/pam.d
@@ -332,7 +336,7 @@ jobs:
             --url "https://cutefish.org" \
             --license "BSD-3-Clause AND MIT AND GPL-3.0" \
             "${DEPS[@]}" \
-            --after-install 'systemd-sysusers /usr/lib/sysusers.d/cutefish-greeter.conf || true' \
+            --after-install "$HOME/after-install.sh" \
             --conflicts cutefish \
             --replaces cutefish \
             -C stage usr etc
