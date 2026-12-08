@@ -47,6 +47,8 @@ jobs:
     steps:
       - name: Fetch latest commits and Fedora Qt version
         id: get
+        env:
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           set -uo pipefail
           dnf install -y git
@@ -108,7 +110,10 @@ jobs:
             echo "EOF_COMPONENTS"
           } >> "$GITHUB_OUTPUT"
 
-          if echo "$TAGS" | grep -q "refs/tags/${TAG}$"; then
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "Manual workflow_dispatch trigger: forcing build even if release $TAG exists."
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+          elif echo "$TAGS" | grep -q "refs/tags/${TAG}$"; then
             echo "Release $TAG already exists."
             echo "should_run=false" >> "$GITHUB_OUTPUT"
           else
@@ -422,4 +427,6 @@ jobs:
           draft: false
           prerelease: false
           make_latest: true
+          overwrite_files: true
+          fail_on_unmatched_files: true
           files: all-artifacts/**/*.rpm
