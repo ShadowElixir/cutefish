@@ -156,7 +156,7 @@ jobs:
             mpv-devel libcurl-devel libical-devel \
             rust cargo \
             ruby rubygems ruby-devel rpm-build redhat-rpm-config \
-            checkpolicy policycoreutils
+            checkpolicy policycoreutils selinux-policy-devel
           dnf upgrade -y zstd libzstd || true
           gem install fpm json
 
@@ -274,6 +274,7 @@ jobs:
       - name: Build SELinux policy module for cutefish-dm
         run: |
           set -euo pipefail
+
           mkdir -p ~/selinux-pkg ~/stage/usr/share/selinux/packages
           cd ~/selinux-pkg
 
@@ -281,7 +282,7 @@ jobs:
           policy_module(cutefish-dm, 1.0.0)
 
           require {
-            type xdm_exec_t;
+              type xdm_exec_t;
           }
           TE
 
@@ -290,8 +291,10 @@ jobs:
           /usr/libexec/cutefish-dm-helper -- gen_context(system_u:object_r:xdm_exec_t,s0)
           FC
 
-          checkmodule -M -m -o cutefish-dm.mod cutefish-dm.te
-          semodule_package -o ~/stage/usr/share/selinux/packages/cutefish-dm.pp -m cutefish-dm.mod -f cutefish-dm.fc
+          make -f /usr/share/selinux/devel/Makefile cutefish-dm.pp
+
+          install -Dm644 cutefish-dm.pp \
+            ~/stage/usr/share/selinux/packages/cutefish-dm.pp
 
       - name: Fedora integration (greeter user, PAM, systemd, SELinux)
         run: |
