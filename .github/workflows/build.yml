@@ -150,7 +150,8 @@ jobs:
             qt6-qtdeclarative-private-devel librsvg2-devel \
             mpv-devel libcurl-devel libical-devel \
             rust cargo \
-            ruby rubygems ruby-devel rpm-build redhat-rpm-config
+            ruby rubygems ruby-devel rpm-build redhat-rpm-config \
+            checkpolicy policycoreutils
           dnf upgrade -y zstd libzstd || true
           gem install fpm json
 
@@ -265,7 +266,29 @@ jobs:
           rmdir --ignore-fail-on-non-empty "$dest"
           find "$HOME/stage/usr/share/licenses" -type f | sort
 
-      - name: Fedora integration (greeter user, PAM)
+      - name: Build SELinux policy module for cutefish-dm
+        run: |
+          set -euo pipefail
+          mkdir -p ~/selinux-pkg ~/stage/usr/share/selinux/packages
+          cd ~/selinux-pkg
+
+          cat > cutefish-dm.te <<'TE'
+          policy_module(cutefish-dm, 1.0.0)
+
+          require {
+            type xdm_exec_t;
+          }
+          TE
+
+          cat > cutefish-dm.fc <<'FC'
+          /usr/bin/cutefish-dm -- gen_context(system_u:object_r:xdm_exec_t,s0)
+          /usr/libexec/cutefish-dm-helper -- gen_context(system_u:object_r:xdm_exec_t,s0)
+          FC
+
+          checkmodule -M -m -o cutefish-dm.mod cutefish-dm.te
+          semodule_package -o ~/stage/usr/share/selinux/packages/cutefish-dm.pp -m cutefish-dm.mod -f cutefish-dm.fc
+
+      - name: Fedora integration (greeter user, PAM, systemd, SELinux)
         run: |
           set -euo pipefail
           cd ~
@@ -274,10 +297,27 @@ jobs:
           cat >stage/usr/lib/sysusers.d/cutefish-greeter.conf <<'SYSUSERS'
           u cutefish-greeter - "Cutefish login screen" /var/lib/cutefish-greeter
           SYSUSERS
+
+          # Enable cutefish-dm.service by systemd preset
+          install -d stage/usr/lib/systemd/system-preset
+          cat >stage/usr/lib/systemd/system-preset/80-cutefish.preset <<'PRESET'
+          enable cutefish-dm.service
+          PRESET
+
           cat >after-install.sh <<'SCRIPT'
           #!/bin/sh
           systemd-sysusers /usr/lib/sysusers.d/cutefish-greeter.conf || true
+          systemctl preset cutefish-dm.service || systemctl enable cutefish-dm.service || true
+          systemctl set-default graphical.target || true
+          if command -v semodule >/dev/null 2>&1 && [ -f /usr/share/selinux/packages/cutefish-dm.pp ]; then
+            semodule -i /usr/share/selinux/packages/cutefish-dm.pp || true
+          fi
+          if command -v restorecon >/dev/null 2>&1; then
+            restorecon -F /usr/bin/cutefish-dm /usr/libexec/cutefish-dm-helper 2>/dev/null || true
+          fi
           SCRIPT
+          chmod 0755 after-install.sh
+
           # cutefish-dm ships Debian PAM files (@include common-*); Fedora has no
           # such files, so replace them with Fedora's system-auth stacks
           install -d stage/etc/pam.d
