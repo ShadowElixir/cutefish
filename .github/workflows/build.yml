@@ -204,7 +204,7 @@ jobs:
           # Zig fetches and hash-verifies the dependencies itself
           DESTDIR=~/cutefish/ghostty-vt/stage zig build --prefix /usr \
             --prefix-lib-dir lib/cutefish-ghostty-vt --prefix-include-dir include/cutefish-ghostty-vt \
-            -Doptimize=ReleaseFast
+            -Doptimize=ReleaseFast -Dcpu=baseline
 
           # Build-time only (static): install to the system, not into the RPM
           cd ~/cutefish/ghostty-vt/stage/usr
